@@ -7,6 +7,9 @@
 
 #include "shared.h"
 
+#define ALL_LETTERS "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+#define ALL_DIGITS  "0123456789"
+
 // Record storage
 static struct Passenger passengers[MAX_RECORDS];
 static int passengerCount = 0;
@@ -25,7 +28,7 @@ static void  readContact(char prompt[], char contact[]);
 void  readFlightNo(char prompt[], char flightno[]);
 static void  readSeat(char prompt[], int *row, int *column);
 
-// Memory and record helpers
+// Record helpers
 int seatIsBooked(char flightno[], int row, int column);
 
 // Passenger functions
@@ -48,7 +51,9 @@ struct Passenger *getPassenger(int id);
 int               getBookingCount(void);
 struct Booking   *getBookingAt(int index);
 
-// Cleanup
+// Saving and loading
+void writeRecords(FILE *file);
+int  loadRecords(FILE *file);
 
 // [ALI] flight and seat functions
 int  flightExists(char flightno[]);
@@ -57,6 +62,7 @@ int  seatMatchesClass(char flightno[], int row, int column, int travelClass);
 
 /* Input helpers */
 
+// Reads one line without the Enter key. Returns 0 if the line was too long for the buffer.
 static int readLine(char buffer[], int size) {
     int ch;
 
@@ -65,32 +71,24 @@ static int readLine(char buffer[], int size) {
         exit(0);
     }
 
-    if (strchr(buffer, '\n') == NULL) {
-        ch = getchar();
-        if (ch == '\n' || ch == EOF) {
-            return 1;
-        }
-        while (ch != '\n' && ch != EOF) {
-            ch = getchar();
-        }
-        return 0;
+    if (strchr(buffer, '\n') != NULL) {
+        buffer[strcspn(buffer, "\n")] = '\0';
+        return 1;
     }
 
-    buffer[strcspn(buffer, "\n")] = '\0';
-    return 1;
+    ch = getchar();
+    if (ch == '\n' || ch == EOF) {
+        return 1;
+    }
+    while (ch != '\n' && ch != EOF) {
+        ch = getchar();
+    }
+    return 0;
 }
 
+// 1 if the text is empty or only spaces/tabs/new lines
 static int isOnlySpaces(char text[]) {
-    int i = 0;
-
-    while (text[i] != '\0') {
-        if (!isspace((unsigned char)text[i])) {
-            return 0;
-        }
-        i = i + 1;
-    }
-
-    return 1;
+    return text[strspn(text, " \t\n\v\f\r")] == '\0';
 }
 
 int readInt(char prompt[], int min, int max) {
@@ -133,27 +131,21 @@ float readFloat(char prompt[], float min, float max) {
 
 static void readName(char prompt[], char name[]) {
     char line[100];
-    int  i;
-    int  fitted;
+    int  length;
 
     while (1) {
         printf("%s", prompt);
-        fitted = readLine(line, sizeof(line));
 
-        i = (int)strlen(line);
-        while (i > 0 && line[i - 1] == ' ') {
-            line[i - 1] = '\0';
-            i = i - 1;
-        }
-
-        if (fitted == 1 && isalpha((unsigned char)line[0]) && strlen(line) < NAME_LEN) {
-            i = 0;
-            while (line[i] != '\0' && (isalpha((unsigned char)line[i]) || line[i] == ' '
-                    || line[i] == '.' || line[i] == '-' || line[i] == '\'')) {
-                i = i + 1;
+        if (readLine(line, sizeof(line)) == 1) {
+            length = (int)strlen(line);
+            while (length > 0 && line[length - 1] == ' ') {
+                length = length - 1;
+                line[length] = '\0';
             }
 
-            if (line[i] == '\0') {
+            // starts with a letter, and only letters, spaces, . - ' after that
+            if (isalpha((unsigned char)line[0]) && length < NAME_LEN
+                    && strspn(line, ALL_LETTERS " .-'") == (size_t)length) {
                 strcpy(name, line);
                 return;
             }
@@ -164,21 +156,18 @@ static void readName(char prompt[], char name[]) {
 
 static void readContact(char prompt[], char contact[]) {
     char line[100];
-    int  i;
-    int  fitted;
+    int  length;
 
     while (1) {
         printf("%s", prompt);
-        fitted = readLine(line, sizeof(line));
 
-        i = 0;
-        while (isdigit((unsigned char)line[i])) {
-            i = i + 1;
-        }
+        if (readLine(line, sizeof(line)) == 1) {
+            length = (int)strlen(line);
 
-        if (fitted == 1 && line[i] == '\0' && i >= 10 && i < CONTACT_LEN) {
-            strcpy(contact, line);
-            return;
+            if (length >= 10 && length < CONTACT_LEN && strspn(line, ALL_DIGITS) == (size_t)length) {
+                strcpy(contact, line);
+                return;
+            }
         }
         printf("Invalid contact. Digits only, 10 to %d digits, no spaces or dashes.\n", CONTACT_LEN - 1);
     }
@@ -186,31 +175,27 @@ static void readContact(char prompt[], char contact[]) {
 
 void readFlightNo(char prompt[], char flightno[]) {
     char line[100];
+    int  length;
     int  i;
-    int  fitted;
 
     while (1) {
         printf("%s", prompt);
-        fitted = readLine(line, sizeof(line));
 
-        i = 0;
-        while (isalnum((unsigned char)line[i])) {
-            i = i + 1;
-        }
+        if (readLine(line, sizeof(line)) == 1) {
+            length = (int)strlen(line);
 
-        if (fitted == 1 && line[i] == '\0' && i >= 2 && i < FLIGHT_LEN) {
-            i = 0;
-            while (line[i] != '\0') {
-                flightno[i] = (char)toupper((unsigned char)line[i]);
-                i = i + 1;
+            if (length >= 2 && length < FLIGHT_LEN && strspn(line, ALL_LETTERS ALL_DIGITS) == (size_t)length) {
+                for (i = 0; i <= length; i++) {
+                    flightno[i] = (char)toupper((unsigned char)line[i]);
+                }
+                return;
             }
-            flightno[i] = '\0';
-            return;
         }
         printf("Invalid flight ID. Letters and digits only, 2 to %d characters (e.g. MA101).\n", FLIGHT_LEN - 1);
     }
 }
 
+// A seat is a row number and a letter, like 12A. Row and column are saved counting from 0.
 static void readSeat(char prompt[], int *row, int *column) {
     char line[50];
     char *end;
@@ -233,15 +218,16 @@ static void readSeat(char prompt[], int *row, int *column) {
     }
 }
 
+// 1 if an active booking on this flight and date already holds this seat
 int seatIsBooked(char flightno[], int row, int column) {
-    int x = 0;
+    int x;
 
-    while (x < bookingCount) {
-        if (bookings[x].date == departureDate && bookings[x].active == 1 && bookings[x].row == row && bookings[x].column == column
+    for (x = 0; x < bookingCount; x++) {
+        if (bookings[x].date == departureDate && bookings[x].active == 1
+                && bookings[x].row == row && bookings[x].column == column
                 && strcmp(bookings[x].flightno, flightno) == 0) {
             return 1;
         }
-        x = x + 1;
     }
 
     return 0;
@@ -264,7 +250,7 @@ void registerPassenger(void) {
     readContact("Enter Passenger Contact (digits only): ", p.contact);
 
     if (passengerCount == MAX_RECORDS) {
-        puts("Passenger list is full.");
+        printf("Passenger list is full.\n");
         return;
     }
 
@@ -298,24 +284,19 @@ void displayAllPassengers(void) {
 
 // Returns the index of the passenger with this ID, or -1
 int searchPassenger(int searchID) {
-    int x = 0;
+    int x;
 
-    while (x < passengerCount) {
+    for (x = 0; x < passengerCount; x++) {
         if (passengers[x].id == searchID) {
             return x;
         }
-        x = x + 1;
     }
 
     return -1;
 }
 
 void searchPassengerMenu(void) {
-    int searchID;
-    int position;
-
-    searchID = readInt("Enter the Passenger ID to search: ", 1, 999999);
-    position = searchPassenger(searchID);
+    int position = searchPassenger(readInt("Enter the Passenger ID to search: ", 1, 999999));
 
     if (position != -1) {
         printf("\n--- Passenger Found ---\n");
@@ -330,16 +311,19 @@ void searchPassengerMenu(void) {
 // Returns the new PNR, or 0 if the booking failed
 int createBooking(void) {
     int   passengerID;
+    int   position;
     char  flightno[FLIGHT_LEN];
     int   row;
     int   column;
     int   travelClass;
     float fare;
     int   slot;
+    int   i;
 
     passengerID = readInt("Enter Passenger ID: ", 1, 999999);
 
-    if (searchPassenger(passengerID) == -1) {
+    position = searchPassenger(passengerID);
+    if (position == -1) {
         printf("Passenger not found. Booking not created.\n");
         return 0;
     }
@@ -352,13 +336,14 @@ int createBooking(void) {
         return 0;
     }
 
-    for (int i = 0; i < bookingCount; i++) {
-        if (bookings[i].active && bookings[i].passengerID == passengerID &&
-            bookings[i].date == departureDate && strcmp(bookings[i].flightno, flightno) == 0) {
-            puts("Passenger already booked on this departure.");
+    for (i = 0; i < bookingCount; i++) {
+        if (bookings[i].active && bookings[i].passengerID == passengerID
+                && bookings[i].date == departureDate && strcmp(bookings[i].flightno, flightno) == 0) {
+            printf("Passenger already booked on this departure.\n");
             return 0;
         }
     }
+
     readSeat("Enter Seat (e.g. 12A): ", &row, &column);
 
     // [ALI] seat availability
@@ -376,12 +361,15 @@ int createBooking(void) {
     }
 
     // [ZAIN] fare calculation
-    fare = ticketFare(flightno, travelClass, getPassenger(passengerID)->age);
+    fare = ticketFare(flightno, travelClass, passengers[position].age);
     printf("Fare: Rs. %.2f\n", fare);
-    if (readInt("Confirm (1 yes, 0 no): ", 0, 1) == 0) return 0;
+
+    if (readInt("Confirm (1 yes, 0 no): ", 0, 1) == 0) {
+        return 0;
+    }
 
     if (bookingCount == MAX_RECORDS) {
-        puts("Booking list is full.");
+        printf("Booking list is full.\n");
         return 0;
     }
 
@@ -407,24 +395,22 @@ int createBooking(void) {
 
 // Returns the index of the booking with this PNR, or -1
 int findBookingByPNR(int pnr) {
-    int x = 0;
+    int x;
 
-    while (x < bookingCount) {
+    for (x = 0; x < bookingCount; x++) {
         if (bookings[x].pnr == pnr) {
             return x;
         }
-        x = x + 1;
     }
 
     return -1;
 }
 
 void displayBooking(int index) {
-    int who;
+    int who = searchPassenger(bookings[index].passengerID);
 
     printf("PNR:        %d\n", bookings[index].pnr);
 
-    who = searchPassenger(bookings[index].passengerID);
     if (who != -1) {
         printf("Passenger:  %d (%s)\n", bookings[index].passengerID, passengers[who].name);
     } else {
@@ -434,34 +420,14 @@ void displayBooking(int index) {
     printf("Flight:     %s\n", bookings[index].flightno);
     printf("Date:       %d\n", bookings[index].date);
     printf("Seat:       %d%c\n", bookings[index].row + 1, 'A' + bookings[index].column);
-
-    if (bookings[index].travelClass == 1) {
-        printf("Class:      Economy\n");
-    } else {
-        printf("Class:      Business\n");
-    }
-
+    printf("Class:      %s\n", bookings[index].travelClass == 1 ? "Economy" : "Business");
     printf("Fare:       %.2f\n", bookings[index].fare);
-
-    if (bookings[index].active == 1) {
-        printf("Status:     Active\n");
-    } else {
-        printf("Status:     Cancelled\n");
-    }
-
-    if (bookings[index].checkedIn == 1) {
-        printf("Checked in: Yes\n");
-    } else {
-        printf("Checked in: No\n");
-    }
+    printf("Status:     %s\n", bookings[index].active == 1 ? "Active" : "Cancelled");
+    printf("Checked in: %s\n", bookings[index].checkedIn == 1 ? "Yes" : "No");
 }
 
 void searchBookingMenu(void) {
-    int pnr;
-    int position;
-
-    pnr = readInt("Enter PNR: ", 1, 9999999);
-    position = findBookingByPNR(pnr);
+    int position = findBookingByPNR(readInt("Enter PNR: ", 1, 9999999));
 
     if (position != -1) {
         printf("\n--- Booking Found ---\n");
@@ -473,11 +439,7 @@ void searchBookingMenu(void) {
 
 // Returns 1 if the booking was cancelled, 0 otherwise
 int cancelBooking(void) {
-    int pnr;
-    int position;
-
-    pnr = readInt("Enter PNR to cancel: ", 1, 9999999);
-    position = findBookingByPNR(pnr);
+    int position = findBookingByPNR(readInt("Enter PNR to cancel: ", 1, 9999999));
 
     if (position == -1) {
         printf("Booking not found.\n");
@@ -489,10 +451,11 @@ int cancelBooking(void) {
         return 0;
     }
 
-    if (bookings[position].checkedIn) {
-        puts("Already checked in. Cannot cancel.");
+    if (bookings[position].checkedIn != 0) {
+        printf("Already checked in. Cannot cancel.\n");
         return 0;
     }
+
     bookings[position].active = 0;
 
     saveData();
@@ -531,43 +494,80 @@ struct Booking *getBookingAt(int index) {
     return &bookings[index];
 }
 
+/* Saving and loading */
+
 void writeRecords(FILE *file) {
+    int i;
+
     fprintf(file, "Passengers %d\n", passengerCount);
-    for (int i = 0; i < passengerCount; i++) {
-        struct Passenger p = passengers[i];
-        fprintf(file, "%d %d %s |%s\n", p.id, p.age, p.contact, p.name);
+    for (i = 0; i < passengerCount; i++) {
+        fprintf(file, "%d %d %s |%s\n", passengers[i].id, passengers[i].age,
+                passengers[i].contact, passengers[i].name);
     }
+
     fprintf(file, "Bookings %d\n", bookingCount);
-    for (int i = 0; i < bookingCount; i++) {
-        struct Booking b = bookings[i];
+    for (i = 0; i < bookingCount; i++) {
         fprintf(file, "%d %d %s %d %d %d %d %.9g %d %d\n",
-                b.pnr, b.passengerID, b.flightno, b.date, b.row, b.column,
-                b.travelClass, b.fare, b.active, b.checkedIn);
+                bookings[i].pnr, bookings[i].passengerID, bookings[i].flightno, bookings[i].date,
+                bookings[i].row, bookings[i].column, bookings[i].travelClass, bookings[i].fare,
+                bookings[i].active, bookings[i].checkedIn);
     }
 }
 
+// Returns 1 if the whole file was read and every record is valid, 0 otherwise
 int loadRecords(FILE *file) {
+    struct Passenger p;
+    struct Booking b;
     int count;
-    if (fscanf(file, " Passengers %8d", &count) != 1 || count < 0 || count > MAX_RECORDS) return 0;
-    for (int i = 0; i < count; i++) {
-        struct Passenger p;
-        if (fscanf(file, " %8d %3d %14s |%49[^\r\n]", &p.id, &p.age, p.contact, p.name) != 4 ||
-            p.id < 1 || p.id > 999999 || p.age < 1 || p.age > 120 || searchPassenger(p.id) >= 0) return 0;
-        passengers[passengerCount++] = p;
+    int i;
+    int f;
+
+    if (fscanf(file, " Passengers %8d", &count) != 1 || count < 0 || count > MAX_RECORDS) {
+        return 0;
     }
-    if (fscanf(file, " Bookings %8d", &count) != 1 || count < 0 || count > MAX_RECORDS) return 0;
-    for (int i = 0; i < count; i++) {
-        struct Booking b;
+
+    for (i = 0; i < count; i++) {
+        // One line per passenger: id age contact |name
+        if (fscanf(file, " %8d %3d %14s |%49[^\r\n]", &p.id, &p.age, p.contact, p.name) != 4
+                || p.id < 1 || p.id > 999999
+                || p.age < 1 || p.age > 120
+                || searchPassenger(p.id) >= 0) {
+            return 0;
+        }
+
+        passengers[passengerCount] = p;
+        passengerCount = passengerCount + 1;
+    }
+
+    if (fscanf(file, " Bookings %8d", &count) != 1 || count < 0 || count > MAX_RECORDS) {
+        return 0;
+    }
+
+    for (i = 0; i < count; i++) {
+        // One line per booking: pnr passengerID flightno date row column class fare active checkedIn
         if (fscanf(file, " %8d %8d %9s %8d %3d %2d %2d %f %2d %2d",
                    &b.pnr, &b.passengerID, b.flightno, &b.date, &b.row, &b.column,
-                   &b.travelClass, &b.fare, &b.active, &b.checkedIn) != 10) return 0;
-        int f = flightIndex(b.flightno);
-        if (b.pnr != nextPNR || !getPassenger(b.passengerID) || f < 0 ||
-            b.row < 0 || b.row >= flights[f].rows || b.column < 0 || b.column > 5 ||
-            b.travelClass < 1 || b.travelClass > 2 || !(b.fare >= 0 && b.fare <= 1000000) ||
-            b.active < 0 || b.active > 1 || b.checkedIn < 0 || b.checkedIn > b.active) return 0;
-        bookings[bookingCount++] = b;
-        nextPNR++;
+                   &b.travelClass, &b.fare, &b.active, &b.checkedIn) != 10) {
+            return 0;
+        }
+
+        f = flightIndex(b.flightno);
+        if (b.pnr != nextPNR
+                || getPassenger(b.passengerID) == NULL
+                || f < 0
+                || b.row < 0 || b.row >= flights[f].rows
+                || b.column < 0 || b.column > 5
+                || b.travelClass < 1 || b.travelClass > 2
+                || !(b.fare >= 0 && b.fare <= 1000000)
+                || b.active < 0 || b.active > 1
+                || b.checkedIn < 0 || b.checkedIn > b.active) {
+            return 0;
+        }
+
+        bookings[bookingCount] = b;
+        bookingCount = bookingCount + 1;
+        nextPNR = nextPNR + 1;
     }
+
     return 1;
 }
